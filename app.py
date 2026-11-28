@@ -21,9 +21,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import clusters as clusters_mod
+import diagnose as diagnose_mod
 import metrics
 
-APP_VERSION = "v1.0.261128-2"
+APP_VERSION = "v1.0.261128-3"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VIDEOS_DIR = os.path.join(BASE_DIR, "videos")
 os.makedirs(VIDEOS_DIR, exist_ok=True)
@@ -33,6 +34,8 @@ with open(os.path.join(BASE_DIR, "data", "scenarios.yaml"), encoding="utf-8") as
 
 # 内存态评测结果（重启即失，单机评测场景足够；vid -> {model, scenario, scores, path, checks_spec}）
 RESULTS: dict = {}
+# 单视频诊断结果（vid -> {title, scores, path}）
+DIAG: dict = {}
 
 
 @asynccontextmanager
@@ -145,6 +148,56 @@ async def vlm_check(vid: str = Form(...)):
     except Exception as e:  # VLM 调用失败不阻塞人工流程
         return {"scores": None, "error": str(e)}
     return {"scores": scores}
+
+
+# ---------------------------------------------------------------- 单视频诊断
+
+@app.post("/api/diagnose")
+async def diagnose(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    anchor: Optional[UploadFile] = File(None),
+):
+    """单视频诊断：无提示词、无场景、无对比——只评这段视频本身。
+
+    可选上传参考锚点视频（合成-ee）：与"想达到的效果/原始素材"对齐打分。
+    """
+    vid = uuid.uuid4().hex[:8]
+    safe_name = os.path.basename(file.filename or "video.mp4")
+    path = os.path.join(VIDEOS_DIR, f"{vid}_{safe_name}")
+    with open(path, "wb") as f:
+        f.write(await file.read())
+
+    anchor_path = None
+    if anchor and anchor.filename:
+        a_name = os.path.basename(anchor.filename)
+        anchor_path = os.path.join(VIDEOS_DIR, f"{uuid.uuid4().hex[:8]}_{a_name}")
+        with open(anchor_path, "wb") as f:
+            f.write(await anchor.read())
+
+    try:
+        scores = metrics.evaluate(path, anchor_path)
+        report = diagnose_mod.build_report(path, scores)
+    except metrics.MetricError as e:
+        raise HTTPException(422, str(e))
+
+    shown_title = title.strip() or safe_name
+    DIAG[vid] = {"title": shown_title, "scores": scores, "path": path}
+    return {"id": vid, "title": shown_title, "scores": scores, "report": report}
+
+
+@app.post("/api/diagnose_vlm")
+async def diagnose_vlm(vid: str = Form(...)):
+    """对已诊断视频调用 VLM 做内容/构图/节奏层面的语义点评（需配置 key）。"""
+    d = DIAG.get(vid)
+    if not d:
+        raise HTTPException(404, f"未知诊断记录: {vid}")
+    import vlm_judge
+    try:
+        result = vlm_judge.critique(d["path"])
+    except Exception as e:  # VLM 失败不阻塞技术体检报告
+        return {"critique": None, "error": str(e)}
+    return {"critique": result}
 
 
 # ---------------------------------------------------------------- 排名聚合

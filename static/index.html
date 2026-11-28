@@ -12,6 +12,7 @@
   table { border-collapse: collapse; margin: 12px 0; }
   th, td { border: 1px solid #ccc; padding: 6px 12px; text-align: center; font-size: 14px; }
   th { background: #f0f4fa; }
+  td.left, #verdicts td:first-child { text-align: left; }
   .row { margin: 6px 0; }
   .row input, .row select { margin: 0 6px; }
   .row input[type="text"] { width: 110px; }
@@ -22,17 +23,31 @@
   .chip small { opacity: .85; font-weight: normal; }
   .panel { background: #f7f9fc; border-left: 4px solid #4a6fa5; padding: 10px 14px; margin: 10px 0; font-size: 14px; line-height: 1.7; }
   .muted { color: #777; }
+  .tabs { margin: 14px 0; }
+  .tabs button { padding: 6px 20px; margin-right: 6px; border: 1px solid #4a6fa5; background: #fff; color: #4a6fa5; cursor: pointer; border-radius: 4px 4px 0 0; }
+  .tabs button.on { background: #4a6fa5; color: #fff; }
   #rank { font-size: 1.25em; font-weight: bold; color: #333; margin: 12px 0; }
   #verdicts { font-size: 14px; }
-  #verdicts td:first-child { text-align: left; }
   button { padding: 4px 14px; margin: 4px 4px 4px 0; cursor: pointer; }
   footer { margin-top: 40px; color: #999; font-size: 12px; text-align: center; }
   .checkline { margin: 3px 0; }
   .clustergroup { margin: 6px 0 6px 8px; padding-left: 10px; border-left: 3px solid #dde5f0; }
+  .good { color: #2e7d32; }
+  .bad { color: #c62828; }
+  ul { margin: 6px 0; }
+  .seg { background: #fdecea; border-left: 4px solid #c62828; padding: 6px 12px; margin: 6px 0; font-size: 14px; }
 </style>
 </head>
 <body>
 <h2>合成视频多维评测</h2>
+
+<div class="tabs">
+  <button id="tabBtn-compare" class="on" onclick="switchTab('compare')">对比评测模式</button>
+  <button id="tabBtn-diagnose" onclick="switchTab('diagnose')">单视频诊断模式</button>
+</div>
+
+<!-- ============================ 对比评测模式 ============================ -->
+<div id="tab-compare">
 <p class="muted">四维正交架构：<b>业务皮</b>（权重与结论）× <b>锚点簇</b>（全局知识库）× <b>提示词</b>（实体激活）× <b>合成-ee</b>（评测相对性锚点）<br>
 评分 = 传统 CV 自动指标（零训练）+ 封闭检查清单（人工或 VLM）→ 加权聚合 → 分差&lt;3 判并列的排名</p>
 
@@ -60,11 +75,34 @@
 <button onclick="rankAll()">生成排名</button>
 <div id="rank"></div>
 <table id="verdicts" style="display:none"></table>
+</div>
 
-<footer>版本 <span id="ver">…</span> · 合成视频多维评测 · 本页榜单仅供排序参考，绝对分数需基准校准</footer>
+<!-- ============================ 单视频诊断模式 ============================ -->
+<div id="tab-diagnose" style="display:none">
+<p class="muted">不用提示词、不用对比——像一位评审只看这段视频本身：<br>
+<b>全片维度体检</b>（分级评语）→ <b>时间轴定位</b>（第几秒闪烁/模糊）→ <b>优点 / 短板 / 改进建议</b> →（可选）<b>VLM 语义点评</b>（内容/构图/节奏）</p>
+
+<div class="row">
+  <label>标题（可选）:</label>
+  <input type="text" id="dtitle" style="width:160px">
+  <label>视频:</label>
+  <input type="file" id="dfile" accept="video/*">
+  <label>参考锚点视频（可选，如"想达到的效果"或原始素材）:</label>
+  <input type="file" id="danchor" accept="video/*">
+  <button onclick="diagnoseOne()">开始诊断</button>
+</div>
+<span id="dstatus"></span>
+
+<div id="dreport"></div>
+
+<button id="dvlmbtn" style="display:none" onclick="diagnoseVlm()">VLM 语义点评（内容/构图/节奏）</button>
+<div id="dvlm"></div>
+</div>
+
+<footer>版本 <span id="ver">…</span> · 合成视频多维评测 · 技术分数为手工标定代理值，排名/分档用途可靠，绝对分数需基准校准</footer>
 
 <script>
-let SCEN = {}, results = [], vlmOn = false, chart = null;
+let SCEN = {}, results = [], vlmOn = false, chart = null, diagResult = null;
 
 async function init() {
   const v = await (await fetch('/api/version')).json();
@@ -81,6 +119,15 @@ async function init() {
   addRow(); addRow();
   loadActivate();
 }
+
+function switchTab(name) {
+  for (const t of ['compare', 'diagnose']) {
+    document.getElementById('tab-' + t).style.display = (t === name) ? '' : 'none';
+    document.getElementById('tabBtn-' + t).classList.toggle('on', t === name);
+  }
+}
+
+/* ------------------------- 对比评测模式 ------------------------- */
 
 async function loadActivate() {
   const id = document.getElementById('scenario').value;
@@ -227,6 +274,80 @@ async function rankAll() {
   let html = '<tr><th>模型</th><th>总分</th><th>CV自动分</th><th>清单分</th><th>业务皮</th><th>结论</th></tr>';
   r.details.forEach(d => html += `<tr><td>${esc(d.model)}</td><td>${d.total}</td><td>${d.auto}</td><td>${d.checks}</td><td>${esc(d.business)}</td><td>${d.verdict}</td></tr>`);
   vt.innerHTML = html;
+}
+
+/* ------------------------- 单视频诊断模式 ------------------------- */
+
+async function diagnoseOne() {
+  const file = document.getElementById('dfile').files[0];
+  if (!file) return alert('请选择要诊断的视频');
+  document.getElementById('dstatus').textContent = '诊断中…';
+  document.getElementById('dreport').innerHTML = '';
+  document.getElementById('dvlm').innerHTML = '';
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('title', document.getElementById('dtitle').value.trim());
+  const a = document.getElementById('danchor').files[0];
+  if (a) fd.append('anchor', a);
+  const resp = await fetch('/api/diagnose', { method: 'POST', body: fd });
+  if (!resp.ok) {
+    document.getElementById('dstatus').textContent = '诊断失败: ' + (await resp.json()).detail;
+    return;
+  }
+  diagResult = await resp.json();
+  document.getElementById('dstatus').textContent = '完成';
+  renderDiag();
+  document.getElementById('dvlmbtn').style.display = vlmOn ? '' : 'none';
+}
+
+function renderDiag() {
+  const r = diagResult.report;
+  let html = `<div class="panel"><b>「${esc(diagResult.title)}」体检总评</b><br>${esc(r.summary)}</div>`;
+
+  html += '<h3>维度体检</h3><table><tr><th>维度</th><th>分数</th><th>等级</th><th>评语</th></tr>';
+  r.dims.forEach(d => {
+    const cls = d.weak ? 'bad' : 'good';
+    html += `<tr><td>${esc(d.label)}</td><td>${d.score}</td><td class="${cls}">${esc(d.band)}</td><td class="left">${esc(d.comment)}</td></tr>`;
+  });
+  html += '</table>';
+
+  if (r.segments.length) {
+    html += '<h3>问题时段定位</h3>';
+    r.segments.forEach(s => html += `<div class="seg">${esc(s)}</div>`);
+  }
+  html += '<div style="display:flex;gap:32px;flex-wrap:wrap"><div><h3 class="good">✓ 做得好的</h3><ul>';
+  r.strengths.forEach(s => html += `<li class="good">${esc(s)}</li>`);
+  html += '</ul></div><div><h3 class="bad">✗ 待改进</h3><ul>';
+  r.weaknesses.forEach(s => html += `<li class="bad">${esc(s)}</li>`);
+  html += '</ul></div></div>';
+
+  if (r.suggestions.length) {
+    html += '<h3>改进建议（按优先级）</h3><ol>';
+    r.suggestions.forEach(s => html += `<li><b>${esc(s.dim)}</b>：${esc(s.text)}</li>`);
+    html += '</ol>';
+  }
+  document.getElementById('dreport').innerHTML = html;
+}
+
+async function diagnoseVlm() {
+  if (!diagResult) return;
+  document.getElementById('dvlm').innerHTML = '<p class="muted">VLM 点评中…</p>';
+  const fd = new FormData(); fd.append('vid', diagResult.id);
+  const r = await (await fetch('/api/diagnose_vlm', { method: 'POST', body: fd })).json();
+  if (!r.critique) {
+    document.getElementById('dvlm').innerHTML = '';
+    return alert('VLM 未配置或调用失败: ' + (r.error || ''));
+  }
+  const c = r.critique;
+  let html = '<h3>VLM 语义点评</h3><div class="panel">' + esc(c.overall || '') + '</div>';
+  html += '<div style="display:flex;gap:32px;flex-wrap:wrap"><div><b class="good">✓ 优点</b><ul>';
+  (c.strengths || []).forEach(s => html += `<li class="good">${esc(s)}</li>`);
+  html += '</ul></div><div><b class="bad">✗ 缺点</b><ul>';
+  (c.weaknesses || []).forEach(s => html += `<li class="bad">${esc(s)}</li>`);
+  html += '</ul></div></div><b>改进建议</b><ol>';
+  (c.suggestions || []).forEach(s => html += `<li>${esc(s)}</li>`);
+  html += '</ol>';
+  document.getElementById('dvlm').innerHTML = html;
 }
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }

@@ -79,3 +79,43 @@ def judge(video_path, checks):
         txt = txt.strip()
     parsed = json.loads(txt)
     return {c["id"]: c["score"] for c in parsed["checks"]}
+
+
+CRITIQUE_PROMPT = (
+    "你是一位经验丰富的视频评审。请观看给出的视频帧，从内容表达、构图与镜头、"
+    "色彩与氛围、节奏、技术质量五个方面评价这段视频：指出优点、缺点，"
+    "并给出具体可执行的改进建议。"
+    '只输出 JSON：{"strengths":["..."],"weaknesses":["..."],'
+    '"suggestions":["..."],"overall":"一句话总评"}'
+)
+
+
+def critique(video_path):
+    """单视频诊断的语义点评（无场景/无提示词模式）。未配置 key 返回 None。"""
+    key = os.getenv("VLM_API_KEY")
+    if not key:
+        return None
+    from openai import OpenAI
+
+    client = OpenAI(
+        api_key=key,
+        base_url=os.getenv(
+            "VLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+    )
+    model = os.getenv("VLM_MODEL", "qwen-vl-max")
+
+    content = [{"type": "text", "text": CRITIQUE_PROMPT}]
+    for b64 in _frames_b64(video_path):
+        content.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+        })
+    resp = client.chat.completions.create(
+        model=model, messages=[{"role": "user", "content": content}], temperature=0)
+    txt = resp.choices[0].message.content.strip()
+    if txt.startswith("```"):
+        txt = txt.split("```")[1]
+        if txt.lower().startswith("json"):
+            txt = txt[4:]
+        txt = txt.strip()
+    return json.loads(txt)

@@ -1,0 +1,101 @@
+# =====================================================================
+# 单视频诊断的封闭知识表：分级阈值 + 评语话术 + 改进建议
+#
+# 设计原则：诊断系统"像人一样评价"的智能全部来自这张表（可人工修订），
+# 不依赖任何训练——这正是评测器远小于被评测模型的复杂度预算。
+# =====================================================================
+
+bands:                  # higher 型维度：分数 → 等级
+  excellent: {min: 85, label: 优秀}
+  good:      {min: 70, label: 良好}
+  fair:      {min: 50, label: 一般}
+  poor:      {min: 0,  label: 较差}
+
+dimensions:
+  subject_consistency:
+    label: 主体稳定性
+    comments:
+      excellent: 主体（画面中心区域）高度稳定，细节帧间一致
+      good: 主体保持稳定，无明显变形或漂移
+      fair: 主体偶有漂移或轻微变形，整体仍可辨认
+      poor: 主体帧间变化剧烈，存在变形、漂移、闪换或崩坏
+    suggestions:
+      fair: 控制主体运动的幅度与速度；生成类工具可提高主体一致性权重或减少大动作提示
+      poor: 优先解决主体崩坏——缩短单镜头时长、减少复杂交互动作、改用图生视频并固定参考主体
+
+  background_consistency:
+    label: 背景稳定性
+    comments:
+      excellent: 背景高度稳定，元素与风格全程一致
+      good: 背景基本稳定
+      fair: 背景偶有元素漂移、风格波动或局部闪烁
+      poor: 背景明显不稳定——元素变形、闪烁或风格前后割裂
+    suggestions:
+      fair: 收敛提示词中的背景描述，避免多元素同时变化
+      poor: 简化背景元素；或分段生成后剪辑拼接，用转场掩盖背景切换
+
+  motion_smoothness:
+    label: 运动平滑度
+    comments:
+      excellent: 运动流畅自然，无卡顿跳跃
+      good: 运动基本流畅
+      fair: 运动偶有卡顿或速率突变
+      poor: 运动明显卡顿、跳帧或抖动
+    suggestions:
+      fair: 降低运动速度要求；后期可用光流法补帧平滑
+      poor: 降低动作复杂度；后期用 RIFE/DAIN 类插帧，或直接剪掉抖动段
+
+  temporal_flicker:
+    label: 画面稳定度
+    comments:
+      excellent: 亮度与色彩全程稳定，无可见闪烁
+      good: 画面稳定，偶有轻微亮度波动
+      fair: 存在可见的帧间闪烁（亮度/色彩跳变）
+      poor: 闪烁明显，观看体验受损
+    suggestions:
+      fair: 后期做时域稳定（deflicker）；生成时固定光照描述
+      poor: 检查素材帧率/编码；后期 deflicker + 时域降噪；避免提示词中"光影变化"类描述
+
+  imaging_quality:
+    label: 清晰度
+    comments:
+      excellent: 画面锐利，细节丰富
+      good: 清晰度良好
+      fair: 画面偏软/轻微模糊，细节有损失
+      poor: 画面明显模糊或分辨率不足
+    suggestions:
+      fair: 提高生成分辨率或导出码率；后期轻度锐化
+      poor: 用超分（Real-ESRGAN 等）提升分辨率与细节；检查导出码率设置
+
+  colorfulness:
+    label: 色彩丰富度
+    comments:
+      excellent: 色彩丰富且有层次
+      good: 色彩自然
+      fair: 色彩偏单调或寡淡
+      poor: 色彩极度单调（灰蒙/欠饱和）
+    suggestions:
+      fair: 在提示词中加入明确色彩/影调描述，或后期调色增强对比
+      poor: 先确认不是编码灰蒙；后期调色提饱和，或生成时明确色板
+
+  dynamic_degree:
+    label: 动态程度
+    kind: range             # 非"越高越好"：过低=呆板，过高=杂乱
+    low: 15
+    high: 85
+    comments_low: 画面几乎静止，缺乏动态，观感呆板
+    comments_high: 运动量极大，画面杂乱，可能混有抖动或素材拼接痕迹
+    comments_ok: 动态适中
+    suggestions_low: 增加镜头或主体的运动描述（推拉摇移、让环境元素动起来）
+    suggestions_high: 收敛运动描述、降低镜头运动速度；并核对是否为抖动而非真实动态
+
+  anchor_fidelity:
+    label: 锚点忠实度
+    comments:
+      excellent: 与参考锚点高度一致
+      good: 与参考锚点基本一致
+      fair: 与参考锚点存在可见偏差
+      poor: 与参考锚点偏离明显
+    suggestions:
+      fair: 对照锚点逐段检查偏差来源（主体/背景/色彩）
+      poor: 偏离段重新生成，或仅截取吻合段落后剪辑
