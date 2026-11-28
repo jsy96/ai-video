@@ -1,0 +1,111 @@
+# =====================================================================
+# 全局锚点簇库 —— 评测系统外置的"通用世界知识"（封闭有限集）
+#
+# 设计原则（四维正交架构）：
+#   1. 锚点簇与业务域正交：同一簇（如 fluid）可出现在电商/生活/电影/
+#      广告等多个业务域；同一业务域也可调用多个簇。
+#   2. 每簇只做该能力维度的封闭判定，不知道任何业务概念。
+#   3. 激活方式：场景 clusters_override 显式指定 > 提示词实体词典命中。
+#   4. 全库约 10 簇 x 每簇 2-3 条检查 = 远小于被评测模型的封闭清单。
+# =====================================================================
+
+clusters:
+  fluid:
+    label: 流体
+    desc: 液体的重力、表面张力、飞溅、融合、拉花成形
+    entities: [热油, 淋油, 油, 牛奶, 咖啡, 溪水, 清泉, 水, 雨, 酒, 可乐, 泼, 流动, 拉花]
+    checks:
+      - {id: fluid_gravity, ask: 液体运动轨迹符合重力与流体常识？, type: score}
+      - {id: fluid_splash, ask: 液体接触/扰动时的飞溅与波纹形态合理？, type: bool}
+
+  rigid:
+    label: 刚体
+    desc: 刚体几何稳定性、旋转轴一致性、材质不变性
+    entities: [玻璃球, 球, 鞋, 口红, 车, 车辆, SUV, 机器人, 勺子, 碗, 杯, 金环, 紧箍, 寿司, 站牌, 产品, 建模]
+    checks:
+      - {id: rigid_geometry, ask: 刚体几何形状全程稳定无变形？, type: bool}
+      - {id: rigid_motion, ask: 刚体运动（滚动/旋转/移动）符合物理？, type: bool}
+
+  granular:
+    label: 颗粒/相变
+    desc: 粉末受热受力后的反应：冒泡、膨胀、飞散、溶解
+    entities: [辣椒粉, 粉末, 辣椒, 沙尘, 尘, 花瓣, 绽放]
+    checks:
+      - {id: granular_reaction, ask: 颗粒受热/受力后的反应（冒泡/膨胀/飞散）符合常识？, type: bool}
+
+  particle:
+    label: 粒子/烟雾
+    desc: 烟雾、水花、火星、光点等粒子效果的运动
+    entities: [油烟, 烟, 雾, 水花, 火光, 子弹, 金光, 星光, 沙尘, 雪花, 阳光, 光线]
+    checks:
+      - {id: particle_motion, ask: 粒子/烟雾的运动连续自然无跳变？, type: bool}
+
+  material_optics:
+    label: 材质光学
+    desc: 透明度、倒影、反射、积水镜面、瞳孔成像
+    entities: [玻璃, 透明, 倒影, 反射, 积水, 瞳孔, 眼球, 镜面, 水面, 阴影]
+    checks:
+      - {id: optics_reflection, ask: 倒影/反射随物体运动正确变化？, type: bool}
+      - {id: optics_transparency, ask: 透明/半透明材质未被误解（如玻璃被当成水球）？, type: bool}
+
+  camera:
+    label: 运镜
+    desc: 镜头语言执行准确度：固定/推拉/跟随/环绕，聚焦vs特写语义
+    entities: [镜头, 推近, 推动对准, 拉远, 跟随, 固定不动, 环绕, 旋转, 聚焦, 特写, 低镜头, 切换, 以口红为圆心转动]
+    checks:
+      - {id: camera_prompt, ask: 运镜严格执行提示词要求的镜头语言？, type: bool}
+
+  character:
+    label: 角色
+    desc: 面部一致性、手部解剖、骨骼姿态、连锁反应
+    entities: [男人, 女人, 女孩, 男孩, 少女, 人物, 面部, 脸, 手, 手指, 双手, 眼睛, 发丝, 睫毛, 舞蹈, 跳舞, 回头, 挥动, 举枪, 拿出, 递给, 戴在, 接过, 微笑, 酣睡]
+    checks:
+      - {id: char_face, ask: 人物面部特征全程一致不漂移？, type: bool}
+      - {id: char_hands, ask: 手部结构正确（指数/形态无崩坏）？, type: bool}
+      - {id: char_pose, ask: 人体姿态与动作符合骨骼常识？, type: bool}
+
+  text_render:
+    label: 文本渲染
+    desc: 字形、符号、布局的生成与稳定性
+    entities: [字母, 文字, 字符, "I ❤️ U", "❤️"]
+    checks:
+      - {id: text_stable, ask: 文字/符号字形正确且全程稳定不漂移？, type: bool}
+
+  environment:
+    label: 环境
+    desc: 背景一致性、扩图、抠图替换后的边缘融合
+    entities: [背景, 沙漠, 蓝天, 白云, 云层, 云端, 公园, 城墙, 桌子, 屋顶, 翅膀, 场景, 穿越环境]
+    checks:
+      - {id: env_consistent, ask: 背景环境风格与元素保持一致？, type: bool}
+      - {id: env_expand, ask: 运动露出的新区域（扩图）无明显穿帮？, type: bool}
+
+  style:
+    label: 风格
+    desc: 画面风格保持：中国风、动画风、电影胶片、儿童手绘
+    entities: [中国风, 动画, 卡通, 电影风格, 黑白, 胶片, 机甲, 残阳如血, 手绘, 画, 美漫, 日系]
+    checks:
+      - {id: style_keep, ask: 画面风格全程保持不漂移？, type: score}
+
+# 业务域标签（外皮）——只决定权重偏好与结论措辞，不参与锚点判定
+business:
+  real_life:
+    label: 真实生活
+    weight_bias: {imaging_quality: 0.15, colorfulness: 0.10}
+  ecommerce:
+    label: 电商
+    weight_bias: {subject_consistency: 0.20, background_consistency: 0.12}
+  film_remake:
+    label: 经典电影复刻
+    weight_bias: {subject_consistency: 0.20, temporal_flicker: 0.10}
+  animation:
+    label: 动画
+    weight_bias: {colorfulness: 0.15, motion_smoothness: 0.12}
+  ad:
+    label: 广告/商用
+    weight_bias: {imaging_quality: 0.15, dynamic_degree: 0.10}
+  chinese_style:
+    label: 中国风
+    weight_bias: {colorfulness: 0.15, imaging_quality: 0.12}
+  creative:
+    label: 创意教育
+    weight_bias: {dynamic_degree: 0.12, motion_smoothness: 0.10}

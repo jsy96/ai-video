@@ -1,0 +1,142 @@
+# =====================================================================
+# 场景库 —— 每个场景是四元组： (业务域标签, 提示词, 激活的锚点簇, 合成-ee 身份)
+#
+#   business:        业务皮，只影响权重偏好与结论措辞
+#   prompt:          送入被评测模型的提示词（也是簇激活的输入）
+#   clusters_override: 可选。显式指定激活簇，优先于词典自动命中
+#   anchor_hint:     合成-ee 身份——"真"相对于谁而言（评测相对性的显式化）
+#
+# 提示词与对照物均摘自《18个场景硬核对比评测：谁是国产AI视频模型一哥？》
+# =====================================================================
+
+default_weights:
+  subject_consistency: 0.15
+  background_consistency: 0.10
+  motion_smoothness: 0.10
+  dynamic_degree: 0.05
+  temporal_flicker: 0.05
+  imaging_quality: 0.10
+  colorfulness: 0.05
+  anchor_fidelity: 0.10   # 无锚点视频时该项权重自动摊到其余维度
+
+check_weight: 0.35        # 检查清单（封闭业务知识）在总分中的占比
+
+scenarios:
+  glass_ball:
+    label: 真实世界-玻璃球
+    business: [real_life]
+    prompt: 超现实电影风格，镜头基本保持不动，一只透明的玻璃球在桌子上缓缓滚动
+    anchor_hint: 物理世界的透明玻璃球光学（窗户倒影/阴影随滚动变化）；可上传实拍玻璃球视频作锚点
+    clusters_override: [material_optics, rigid, camera]
+
+  oil_noodles:
+    label: 真实生活-油泼面
+    business: [real_life, ecommerce]
+    prompt: 勺子转动，勺子里的热油倒入碗里，接触到红色的辣椒粉，辣椒粉瞬间滋滋冒泡，并升起一大股油烟
+    anchor_hint: 评测者亲赴面馆实拍的淋油视频（原文的实拍对照）
+
+  latte_art:
+    label: 真实生活-咖啡拉花
+    business: [real_life, ecommerce]
+    prompt: 随着牛奶杯的运动，牛奶缓缓流入咖啡中，牛奶在咖啡的表面形成白色的：I ❤️ U
+    anchor_hint: 现实中咖啡拉花的液面变化与字形
+
+  sneaker_360:
+    label: 电商-运动鞋360度
+    business: [ecommerce]
+    prompt: 水平视角，镜头固定不动，鞋子缓缓地水平旋转360度
+    anchor_hint: 产品白底图——细节必须与原图一致（产品即锚点）
+
+  lipstick_flower:
+    label: 电商-口红鲜花蝴蝶
+    business: [ecommerce, ad]
+    prompt: 镜头非常缓慢地以口红为圆心缓缓转动，口红周围突然出现各种鲜花，花瓣开始绽放，一只蝴蝶飞到口红的顶端
+    anchor_hint: 800x800 电商产品图；辅助元素（鲜花/蝴蝶）不得遮挡主体
+
+  lipstick_stream:
+    label: 电商-口红溪水
+    business: [ecommerce, ad]
+    prompt: 溪水在快速流动
+    anchor_hint: 产品实拍图；考察主体凸显与水域检测（提示词仅7字，越简单越难）
+    clusters_override: [fluid, environment, camera, rigid]
+
+  suv_desert:
+    label: 电商-沙漠SUV
+    business: [ecommerce, ad]
+    prompt: 镜头跟随在车辆的右上方，车辆在金黄色的沙漠里加速行驶，沙尘从轮胎上扬起，阳光照在车上，背景是清澈的蓝天和白云
+    anchor_hint: 网传某米 SUV 效果图；考察抠图换背景+环境配合运动+沙尘生成
+
+  rain_dance:
+    label: 经典电影-雨中曲
+    business: [film_remake]
+    prompt: 天上正在下着大雨，男人在雨中开始跳舞，镜头跟随他的舞蹈，聚焦在他开心的脸上
+    anchor_hint: 1952 年原版《雨中曲》片段（积水倒影/脚步水花是核心对照）
+
+  shawshank:
+    label: 经典电影-肖申克的救赎
+    business: [film_remake]
+    prompt: 这是一个电影场景的重现，站着的男人将手里的可乐递给另一个人，他接过可乐，镜头缓慢推动对准他肩部以上，他拿着可乐，嘴角露出一丝微笑。注意保持人物面部特征不变，手指正确
+    anchor_hint: 原版电影截图（画质经后期修复仍不理想属正常——低清锚点考察模型能力）
+
+  zixia_fairy:
+    label: 经典电影-紫霞仙子挥臂
+    business: [film_remake]
+    prompt: 镜头固定不动，女孩挥动一条手臂，手臂在空中画出一个半圆形，随着手臂的挥动空中闪出点点金光
+    anchor_hint: 原版《大话西游》挥臂镜头；特效与手臂动作的关联性
+
+  golden_hoop:
+    label: 经典电影-至尊宝戴金环
+    business: [film_remake]
+    prompt: 男人用双手拿起面前的金环戴在自己头上
+    anchor_hint: 原版戴金箍镜头；核心考察元素间的穿透（非移动/交叉）
+
+  look_back:
+    label: 经典电影-至尊宝回头
+    business: [film_remake]
+    prompt: 男人回头看了一眼
+    anchor_hint: 原版回头镜头；核心考察连锁反应（转头引发身体/背景变化）与"一眼"的时长克制
+
+  zhu_yin_eye:
+    label: 经典电影-朱茵瞳孔
+    business: [film_remake]
+    prompt: 镜头对准左侧的女孩的眼睛，不断推近镜头，放大眼球，女孩的瞳孔里倒映出黑悟空
+    anchor_hint: 极限推拉的运镜合理性；黑悟空为时效性知识（原文四模型全军覆没项）
+    clusters_override: [camera, material_optics, character]
+
+  dora_totoro:
+    label: 动画-机器猫遇上龙猫
+    business: [animation]
+    prompt: 天上飘着雪花，机器猫从肚子前面的口袋里拿出一把红色的雨伞递给龙猫
+    anchor_hint: 日系卡通的角色形象与叙事逻辑（元素生成+角色一致性）
+
+  mecha_girl:
+    label: 动画-机甲少女持枪
+    business: [animation]
+    prompt: 低镜头向上运动，残阳如血，一个机甲少女持枪站立，风将她的发丝吹动起来，她突然举枪，镜头切换，对准枪口，枪口喷射出子弹和火光
+    anchor_hint: 美漫/日漫风格镜头语言；发丝物理与枪口粒子
+
+  sushi_maker:
+    label: 中国风-寿司制作
+    business: [chinese_style, ad]
+    prompt: 镜头缓缓推近，一个男人正在制作寿司。镜头切换，聚焦手部，他的双手在捏寿司
+    anchor_hint: 李子柒式清新画面美学；手部特写运镜
+
+  robot_cat:
+    label: 直接商用-扫地机器人与猫
+    business: [ad]
+    prompt: 扫地机器人朝着镜头慢慢移动，猫跳到机器人上面
+    anchor_hint: 商用广告片标准：主体运动+双主体交互，可直接投放
+
+  light_wind:
+    label: 测试-光和风（云端天使）
+    business: [ad]
+    prompt: 镜头固定不动，阳光透过云层射出 ，女孩正在云端酣睡，她背后的翅膀微微扇动，羽翼轻轻颤动，她的发丝被风轻轻吹动，她闭着眼睛，睫毛微微抖动，微风拂动云层，金色光线弥漫
+    anchor_hint: 微观动态（发丝/睫毛/羽翼）与固定镜头；原文四模型均无法识别发丝吹动
+    clusters_override: [camera, character, particle, environment]
+
+  kids_drawing:
+    label: 女儿的画-动起来
+    business: [creative]
+    prompt: 人们在公园里散步、玩耍
+    anchor_hint: pauls 女儿的手绘原作——风格保持即忠实（原文评定本轮无输赢）
+    clusters_override: [style, character, environment]

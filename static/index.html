@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>合成视频多维评测</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; max-width: 1024px; margin: 24px auto; padding: 0 16px; color: #222; }
+  h2 { border-bottom: 2px solid #4a6fa5; padding-bottom: 6px; }
+  h3 { color: #4a6fa5; margin-top: 28px; }
+  table { border-collapse: collapse; margin: 12px 0; }
+  th, td { border: 1px solid #ccc; padding: 6px 12px; text-align: center; font-size: 14px; }
+  th { background: #f0f4fa; }
+  .row { margin: 6px 0; }
+  .row input, .row select { margin: 0 6px; }
+  .row input[type="text"] { width: 110px; }
+  fieldset { border: 1px solid #bbb; margin: 10px 0; }
+  legend { font-weight: bold; padding: 0 8px; }
+  .chip { display: inline-block; background: #4a6fa5; color: #fff; border-radius: 12px; padding: 2px 10px; margin: 2px 4px 2px 0; font-size: 13px; }
+  .chip.biz { background: #b07d3f; }
+  .chip small { opacity: .85; font-weight: normal; }
+  .panel { background: #f7f9fc; border-left: 4px solid #4a6fa5; padding: 10px 14px; margin: 10px 0; font-size: 14px; line-height: 1.7; }
+  .muted { color: #777; }
+  #rank { font-size: 1.25em; font-weight: bold; color: #333; margin: 12px 0; }
+  #verdicts { font-size: 14px; }
+  #verdicts td:first-child { text-align: left; }
+  button { padding: 4px 14px; margin: 4px 4px 4px 0; cursor: pointer; }
+  footer { margin-top: 40px; color: #999; font-size: 12px; text-align: center; }
+  .checkline { margin: 3px 0; }
+  .clustergroup { margin: 6px 0 6px 8px; padding-left: 10px; border-left: 3px solid #dde5f0; }
+</style>
+</head>
+<body>
+<h2>合成视频多维评测</h2>
+<p class="muted">四维正交架构：<b>业务皮</b>（权重与结论）× <b>锚点簇</b>（全局知识库）× <b>提示词</b>（实体激活）× <b>合成-ee</b>（评测相对性锚点）<br>
+评分 = 传统 CV 自动指标（零训练）+ 封闭检查清单（人工或 VLM）→ 加权聚合 → 分差&lt;3 判并列的排名</p>
+
+<div class="row">
+  <label>场景:</label>
+  <select id="scenario"></select>
+  <label>锚点视频（合成-ee，可选）:</label>
+  <input type="file" id="anchor" accept="video/*">
+</div>
+
+<div id="activateInfo" class="panel" style="display:none"></div>
+
+<div id="rows"></div>
+<button onclick="addRow()">+ 添加模型/视频</button>
+<button onclick="evaluateAll()">开始评测</button>
+<span id="status"></span>
+
+<h3>维度得分（自动 CV 指标）</h3>
+<div id="scores"></div>
+<canvas id="radar" width="720" height="400"></canvas>
+
+<h3>场景检查清单（按锚点簇分组）</h3>
+<div id="checks"></div>
+
+<button onclick="rankAll()">生成排名</button>
+<div id="rank"></div>
+<table id="verdicts" style="display:none"></table>
+
+<footer>版本 <span id="ver">…</span> · 合成视频多维评测 · 本页榜单仅供排序参考，绝对分数需基准校准</footer>
+
+<script>
+let SCEN = {}, results = [], vlmOn = false, chart = null;
+
+async function init() {
+  const v = await (await fetch('/api/version')).json();
+  document.getElementById('ver').textContent = v.version;
+  SCEN = await (await fetch('/api/scenarios')).json();
+  vlmOn = (await (await fetch('/api/vlm_status')).json()).enabled;
+  const sel = document.getElementById('scenario');
+  for (const [id, s] of Object.entries(SCEN.scenarios)) {
+    const o = document.createElement('option');
+    o.value = id; o.textContent = s.label;
+    sel.appendChild(o);
+  }
+  sel.onchange = loadActivate;
+  addRow(); addRow();
+  loadActivate();
+}
+
+async function loadActivate() {
+  const id = document.getElementById('scenario').value;
+  if (!id) return;
+  const a = await (await fetch('/api/activate/' + id)).json();
+  const biz = (a.business || []).map(b => SCEN.business[b] ? SCEN.business[b].label : b)
+    .map(l => `<span class="chip biz">${l}</span>`).join('');
+  const cls = (a.activated || []).map(c => {
+    const hits = (a.entities_found[c] || []);
+    const auto = a.auto && hits.length ? ` <small>←${hits.join('、')}</small>` : '';
+    const manual = !a.auto ? ' <small>(显式指定)</small>' : '';
+    return `<span class="chip">${a.cluster_labels[c]}${auto}${manual}</span>`;
+  }).join('') || '<span class="muted">（未命中任何簇，可给场景加 clusters_override）</span>';
+  document.getElementById('activateInfo').style.display = '';
+  document.getElementById('activateInfo').innerHTML =
+    `<b>${a.label}</b><br>` +
+    `<b>提示词</b>：${a.prompt}<br>` +
+    `<b>业务皮</b>：${biz}<br>` +
+    `<b>激活锚点簇</b>：${cls}<br>` +
+    `<b>合成-ee 身份</b>：<span class="muted">${a.anchor_hint || '（未指定）'}</span>`;
+}
+
+function addRow() {
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.innerHTML = '模型名: <input type="text" class="mname"> 视频: <input type="file" class="mvid" accept="video/*">';
+  document.getElementById('rows').appendChild(d);
+}
+
+async function evaluateAll() {
+  document.getElementById('status').textContent = '评测中…';
+  const scenarioId = document.getElementById('scenario').value;
+  const anchorFile = document.getElementById('anchor').files[0] || null;
+  results = [];
+  for (const row of document.querySelectorAll('#rows .row')) {
+    const model = row.querySelector('.mname').value.trim() || '未命名';
+    const file = row.querySelector('.mvid').files[0];
+    if (!file) continue;
+    const fd = new FormData();
+    fd.append('file', file); fd.append('model', model); fd.append('scenario_id', scenarioId);
+    if (anchorFile) fd.append('anchor', anchorFile);
+    const resp = await fetch('/api/evaluate', { method: 'POST', body: fd });
+    if (!resp.ok) {
+      document.getElementById('status').textContent = `「${model}」评测失败: ` + (await resp.json()).detail;
+      return;
+    }
+    results.push(await resp.json());
+  }
+  if (!results.length) {
+    document.getElementById('status').textContent = '请至少为一个模型选择视频文件';
+    return;
+  }
+  document.getElementById('status').textContent = `完成，共 ${results.length} 条`;
+  renderScores(); renderChecks();
+}
+
+function renderScores() {
+  const dims = Object.keys(results[0].scores);
+  let html = '<table><tr><th>维度</th>';
+  results.forEach(r => html += `<th>${esc(r.model)}</th>`);
+  html += '</tr>';
+  dims.forEach(d => {
+    html += `<tr><td>${d}</td>`;
+    results.forEach(r => {
+      const s = r.scores[d];
+      html += `<td>${(s === null || s === undefined) ? '—' : s.toFixed(1)}</td>`;
+    });
+    html += '</tr>';
+  });
+  document.getElementById('scores').innerHTML = html + '</table>';
+
+  if (chart) chart.destroy();
+  const datasets = results.map((r, i) => ({
+    label: r.model,
+    data: dims.map(d => r.scores[d] ?? 0),
+    borderColor: `hsl(${i * 90},70%,45%)`,
+    backgroundColor: `hsla(${i * 90},70%,50%,.2)`
+  }));
+  chart = new Chart(document.getElementById('radar'), {
+    type: 'radar',
+    data: { labels: dims, datasets },
+    options: { scales: { r: { min: 0, max: 100 } } }
+  });
+}
+
+function renderChecks() {
+  let html = '';
+  results.forEach(r => {
+    html += `<fieldset><legend>${esc(r.model)}`;
+    if (vlmOn) html += ` <button onclick="vlmFill('${r.id}')">VLM 自动打分</button>`;
+    html += '</legend>';
+    const groups = {};
+    r.checks_spec.forEach(c => (groups[c.cluster_label] = groups[c.cluster_label] || []).push(c));
+    for (const [label, list] of Object.entries(groups)) {
+      html += `<div class="clustergroup"><b>${esc(label)}</b>`;
+      list.forEach(c => {
+        const selId = `ck_${r.id}_${c.id}`;
+        if (c.type === 'bool') {
+          html += `<div class="checkline">${esc(c.ask)} <select id="${selId}">` +
+            `<option value="true" selected>✓</option><option value="false">✗</option></select></div>`;
+        } else {
+          html += `<div class="checkline">${esc(c.ask)} <select id="${selId}">` +
+            [1, 2, 3, 4, 5].map(v => `<option value="${v}" ${v === 3 ? 'selected' : ''}>${v}</option>`).join('') +
+            `</select></div>`;
+        }
+      });
+      html += '</div>';
+    }
+    html += '</fieldset>';
+  });
+  document.getElementById('checks').innerHTML = html;
+}
+
+async function vlmFill(vid) {
+  const fd = new FormData(); fd.append('vid', vid);
+  const r = await (await fetch('/api/vlm', { method: 'POST', body: fd })).json();
+  if (!r.scores) return alert('VLM 未配置或调用失败: ' + (r.error || ''));
+  for (const [id, val] of Object.entries(r.scores)) {
+    const el = document.getElementById(`ck_${vid}_${id}`);
+    if (!el) continue;
+    el.value = typeof val === 'boolean' ? String(val) : String(val);
+  }
+}
+
+async function rankAll() {
+  if (!results.length) return alert('请先完成评测');
+  const items = results.map(r => {
+    const checks = {};
+    r.checks_spec.forEach(c => {
+      const el = document.getElementById(`ck_${r.id}_${c.id}`);
+      if (el) checks[c.id] = el.value;
+    });
+    return { id: r.id, checks };
+  });
+  const resp = await fetch('/api/rank', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scenario_id: document.getElementById('scenario').value, items })
+  });
+  if (!resp.ok) return alert('排名失败: ' + (await resp.json()).detail);
+  const r = await resp.json();
+  document.getElementById('rank').textContent = '本轮排名：' + r.ranking;
+  const vt = document.getElementById('verdicts');
+  vt.style.display = '';
+  let html = '<tr><th>模型</th><th>总分</th><th>CV自动分</th><th>清单分</th><th>业务皮</th><th>结论</th></tr>';
+  r.details.forEach(d => html += `<tr><td>${esc(d.model)}</td><td>${d.total}</td><td>${d.auto}</td><td>${d.checks}</td><td>${esc(d.business)}</td><td>${d.verdict}</td></tr>`);
+  vt.innerHTML = html;
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+init();
+</script>
+</body>
+</html>
